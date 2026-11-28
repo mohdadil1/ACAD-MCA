@@ -18,7 +18,7 @@ const userSchema = new mongoose.Schema({
       validator: function(v) {
         // Only validate when actually set -- email is optional for
         // phone-based accounts.
-        return !v || /^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$/.test(v);
+        return !v || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
       },
       message: props => `${props.value} is not a valid email!`
     }

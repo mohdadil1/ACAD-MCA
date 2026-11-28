@@ -93,30 +93,46 @@ const sendEmail = async (to, name) => {
         throw new Error('Failed to send email');
     }
 };
-const signup = (req, res) => {
-    UserModel.findOne({ email: req.body.email })
-        .then(async (existingUser) => {
-            if (existingUser) {
-                return res.status(409).send({ code: 409, message: "Email already exists" });
-            }
+// Welcome/notification emails are best-effort: a mail failure (bad Gmail
+// app password, quota, etc.) must not fail an action that already succeeded
+// -- otherwise the account gets created, the client sees an error, and a
+// retry then hits "Email already exists".
+const sendQuietly = (fn, ...args) =>
+    fn(...args).catch(err => console.error(`${fn.name} failed:`, err.message));
 
-            const NewUser = new UserModel({
-                name: req.body.name,
-                email: req.body.email,
-                password: req.body.password,
-            });
+const signup = async (req, res) => {
+    const name = (req.body.name || '').trim();
+    const email = (req.body.email || '').trim();
+    const password = req.body.password || '';
 
-            try {
-                await NewUser.save();
-                await sendEmail(req.body.email, req.body.name);
-                res.status(200).send({ code: 200, message: "Signup successful" });
-            } catch (err) {
-                res.status(500).send({ code: 500, message: "Signup error", error: err.message });
-            }
-        })
-        .catch(err => {
-            res.status(500).send({ code: 500, message: "Internal server error", error: err.message });
-        });
+    if (!name || !email || !password) {
+        return res.status(400).send({ code: 400, message: "Name, email and password are required" });
+    }
+    if (password.length < 6) {
+        return res.status(400).send({ code: 400, message: "Password must be at least 6 characters long" });
+    }
+
+    try {
+        const existingUser = await UserModel.findOne({ email });
+        if (existingUser) {
+            return res.status(409).send({ code: 409, message: "Email already exists" });
+        }
+
+        await new UserModel({ name, email, password }).save();
+    } catch (err) {
+        console.error('Signup error:', err);
+        if (err.code === 11000) {
+            return res.status(409).send({ code: 409, message: "Email already exists" });
+        }
+        if (err.name === 'ValidationError') {
+            const first = Object.values(err.errors)[0];
+            return res.status(400).send({ code: 400, message: first ? first.message : "Invalid signup details" });
+        }
+        return res.status(500).send({ code: 500, message: "Signup error", error: err.message });
+    }
+
+    await sendQuietly(sendEmail, email, name);
+    res.status(200).send({ code: 200, message: "Signup successful" });
 };
 const sendGoogleSignupEmail = async (email, name) => {
     const subject = "Welcome to ACAD";
@@ -223,31 +239,38 @@ const sendGoogleSignupEmail = async (email, name) => {
 };
 const gsignup = async (req, res) => {
     const { token } = req.body;
-    
 
     if (!token) {
         return res.status(400).json({ message: 'Token is required' });
     }
 
+    let payload;
     try {
         const ticket = await client.verifyIdToken({
             idToken: token,
             audience: process.env.GOOGLE_CLIENT_ID,
         });
+        payload = ticket.getPayload();
+    } catch (err) {
+        console.error('Google signup token verification failed:', err.message);
+        if (/audience|recipient/i.test(err.message)) {
+            return res.status(403).json({ message: 'Invalid Google Client ID or audience mismatch.' });
+        }
+        return res.status(401).json({ message: 'Invalid or expired Google token. Please try again.' });
+    }
 
-        const { name, email, sub: googleId } = ticket.getPayload();
+    try {
+        const { name, email, sub: googleId } = payload;
 
         let user = await UserModel.findOne({ email });
 
         if (!user) {
-        
-            user = new UserModel({ googleId, name, email, isGoogleUser: true });
+            user = new UserModel({ googleId, name: name || email, email, isGoogleUser: true });
             await user.save();
-            await sendGoogleSignupEmail(email, name);
+            await sendQuietly(sendGoogleSignupEmail, email, user.name);
         } else if (!user.isGoogleUser) {
             return res.status(400).json({ message: 'This email is already registered without Google sign-up.' });
         }
-        
 
         const jwtToken = jwt.sign({ id: user._id, email: user.email }, process.env.SECRET_KEY, {
             expiresIn: '1h',
@@ -255,7 +278,11 @@ const gsignup = async (req, res) => {
 
         res.status(200).send({ name: user.name, token: jwtToken });
     } catch (err) {
-        res.status(500).send({ message: 'Google authentication failed' });
+        console.error('Google signup failed:', err);
+        if (err.code === 11000) {
+            return res.status(409).json({ message: 'An account with this Google account or email already exists.' });
+        }
+        res.status(500).send({ message: 'Google signup failed. Please try again.' });
     }
 };
 const sendSigninEmail = async (to, name) => {
@@ -390,21 +417,17 @@ const signin = (req, res) => {
                 sameSite: 'None' // Allows cross-site requests, but requires secure (HTTPS)
             });
 
-            try {
-                // Only email accounts get a signin notification -- there's
-                // no SMS notification channel for phone accounts.
-                if (user.email) {
-                    await sendSigninEmail(user.email, user.name);
-                }
-                return res.status(200).send({
-                    name: user.name,
-                    code: 200,
-                    message: "Signin successful",
-                    token: token
-                });
-            } catch (err) {
-                return res.status(500).send({ code: 500, message: "Signin email failed", error: err.message });
+            // Only email accounts get a signin notification -- there's
+            // no SMS notification channel for phone accounts.
+            if (user.email) {
+                await sendQuietly(sendSigninEmail, user.email, user.name);
             }
+            return res.status(200).send({
+                name: user.name,
+                code: 200,
+                message: "Signin successful",
+                token: token
+            });
         })
         .catch(err => {
             console.error('Signin error:', err);
@@ -541,7 +564,7 @@ const gsignin = async (req, res) => {
             { expiresIn: '1h' }
         );
     
-        await sendGoogleSigninEmail(user.email, user.name);
+        await sendQuietly(sendGoogleSigninEmail, user.email, user.name);
         return res.status(200).json({ name: user.name, token: jwtToken });
     
     } catch (err) {
