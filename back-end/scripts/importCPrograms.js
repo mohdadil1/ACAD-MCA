@@ -12,10 +12,15 @@
 // Safe to re-run: a program already in that topic with the same filename is
 // skipped (and given its topic if it predates the topic field).
 //
+// A flat folder (no topic subfolders) can be imported with --plan, a JSON
+// file listing topics in order:
+//   [{ "topic": "Stacks", "programs": [{ "file": "Stack_array.c", "title": "Stack Using Array" }] }]
+//
 // Usage (from back-end/):
 //   node scripts/importCPrograms.js "<folder>" --course bca            # dry run: lists subjects / plan
 //   node scripts/importCPrograms.js "<folder>" --subject <subjectId>   # dry run for that subject
 //   node scripts/importCPrograms.js "<folder>" --subject <subjectId> --apply
+//   node scripts/importCPrograms.js "<folder>" --subject <subjectId> --plan plan.json [--apply]
 
 const path = require('path');
 const fs = require('fs');
@@ -40,6 +45,7 @@ const flag = (name) => {
 const apply = args.includes('--apply');
 const courseKey = (flag('course') || 'bca').toLowerCase();
 const subjectId = flag('subject');
+const planFile = flag('plan');
 
 const SMALL_WORDS = new Set(['a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'vs', 'the', 'for', 'with']);
 const titleCase = (s) => s.replace(/_/g, ' ').trim().split(/\s+/)
@@ -80,6 +86,28 @@ const collectPrograms = (root) => {
   return programs;
 };
 
+const collectFromPlan = (root, plan) => {
+  const listed = new Set();
+  const programs = [];
+  for (const { topic, programs: items } of plan) {
+    for (const { file, title } of items) {
+      const full = path.join(root, file);
+      if (!fs.existsSync(full)) throw new Error(`Plan lists a missing file: ${file}`);
+      listed.add(file);
+      programs.push({
+        title,
+        topic,
+        filename: path.basename(file),
+        code: fs.readFileSync(full, 'utf-8'),
+        source: file,
+      });
+    }
+  }
+  const unlisted = fs.readdirSync(root).filter((f) => f.toLowerCase().endsWith('.c') && !listed.has(f));
+  if (unlisted.length) throw new Error(`Not in the plan: ${unlisted.join(', ')}`);
+  return programs;
+};
+
 const run = async () => {
   if (!folder || !fs.existsSync(folder)) {
     throw new Error(`Folder not found: ${folder}`);
@@ -87,7 +115,9 @@ const run = async () => {
   const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
   if (!mongoUri) throw new Error('MONGO_URI is not set in back-end/.env');
 
-  const programs = collectPrograms(folder);
+  const programs = planFile
+    ? collectFromPlan(folder, JSON.parse(fs.readFileSync(planFile, 'utf-8')))
+    : collectPrograms(folder);
   const tooBig = programs.filter((p) => p.code.length > MAX_CODE_LENGTH || !p.code.trim());
   if (tooBig.length) {
     throw new Error(`Empty or too large (> ${MAX_CODE_LENGTH} chars): ${tooBig.map((p) => p.source).join(', ')}`);
