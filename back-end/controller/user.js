@@ -106,6 +106,10 @@ const normalizeEmail = (email) => (typeof email === 'string' ? email.trim().toLo
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const emailQuery = (email) => ({ email: new RegExp(`^${escapeRegex(normalizeEmail(email))}$`, 'i') });
 
+// Students stay signed in across browser restarts until this expires
+// or they log out.
+const STUDENT_TOKEN_TTL = '30d';
+const STUDENT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 
@@ -283,7 +287,7 @@ const gsignup = async (req, res) => {
         }
 
         const jwtToken = jwt.sign({ id: user._id, email: user.email }, process.env.SECRET_KEY, {
-            expiresIn: '1h',
+            expiresIn: STUDENT_TOKEN_TTL,
         });
 
         res.status(200).send({ name: user.name, token: jwtToken });
@@ -429,13 +433,14 @@ const signin = (req, res) => {
             const token = jwt.sign(
                 { id: user._id, email: user.email, phone: user.phone },  // Payload
                 process.env.SECRET_KEY,               // Secret key
-                { expiresIn: '1h' }                  // Token expiration time (1 hour)
+                { expiresIn: STUDENT_TOKEN_TTL }
             );
 
             res.cookie('authToken', token, {
                 httpOnly: true,  // Prevents client-side JavaScript from accessing the cookie
                 secure: true,    // Ensures the cookie is only sent over HTTPS
-                sameSite: 'None' // Allows cross-site requests, but requires secure (HTTPS)
+                sameSite: 'None', // Allows cross-site requests, but requires secure (HTTPS)
+                maxAge: STUDENT_TOKEN_TTL_MS
             });
 
             // Only email accounts get a signin notification -- there's
@@ -582,7 +587,7 @@ const gsignin = async (req, res) => {
         const jwtToken = jwt.sign(
             { id: user._id, email: user.email },
             process.env.SECRET_KEY,
-            { expiresIn: '1h' }
+            { expiresIn: STUDENT_TOKEN_TTL }
         );
     
         await sendQuietly(sendGoogleSigninEmail, user.email, user.name);

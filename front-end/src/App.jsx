@@ -91,44 +91,44 @@ function App() {
   useEffect(() => {
     const checkSession = async () => {
       try {
-        // 1. Check if session exists in MongoDB (via cookies)
-        const sessionRes = await axios.get('/check-session', { withCredentials: true, timeout: 8000, validateStatus: (status) => status === 200 || status === 401 });
-       
-        if (sessionRes.status === 200 && sessionRes.data.user) {
-          // Valid session found
-          setIsAuthenticated(true);
-          setName(sessionRes.data.user);
-        } else if (token) {
-          // 2. Fallback to token if no valid session
+        if (token) {
+          // The saved token (localStorage survives closing the tab/browser)
+          // is what keeps a student signed in. Only drop it when the server
+          // actually rejects it -- a slow cold start or a network blip must
+          // not log the student out.
           try {
-            const tokenRes = await axios.get('/check-auth', {
+            await axios.get('/check-auth', {
               headers: { Authorization: `Bearer ${token}` },
               withCredentials: true,
-              timeout: 8000
+              timeout: 15000
             });
-            if (tokenRes.status === 200 && tokenRes.data.message) {
-              // Token is valid, re-establish session
-              setIsAuthenticated(true);
-              
-            } else {
-              // Token is invalid or expired
+            setIsAuthenticated(true);
+            setName(localStorage.getItem('Name') || '');
+          } catch (error) {
+            if (error.response?.status === 401) {
+              // Token expired or invalid
               localStorage.removeItem('Token');
+              localStorage.removeItem('Name');
               setToken('');
               setIsAuthenticated(false);
+            } else {
+              // Server unreachable/slow: keep them signed in.
+              setIsAuthenticated(true);
+              setName(localStorage.getItem('Name') || '');
             }
-          } catch (error) {
-            // Handle error when checking token
-            localStorage.removeItem('Token');
-            setToken('');
-            setIsAuthenticated(false);
           }
+          return;
+        }
+
+        // No saved token: fall back to a cookie session, if any.
+        const sessionRes = await axios.get('/check-session', { withCredentials: true, timeout: 8000, validateStatus: (status) => status === 200 || status === 401 });
+        if (sessionRes.status === 200 && sessionRes.data.user) {
+          setIsAuthenticated(true);
+          setName(sessionRes.data.user);
         } else {
           setIsAuthenticated(false);
         }
       } catch (error) {
-        // Handle error and reset authentication state
-        localStorage.removeItem('Token');
-        setToken('');
         setIsAuthenticated(false);
       } finally {
         setIsLoading(false);

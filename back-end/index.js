@@ -58,11 +58,12 @@ app.use(session({
   secret: process.env.SESSION_SECRET,  
   resave: false,
   saveUninitialized: false,
+  rolling: true,
   store: MongoStore.create({
     mongoUrl: mongoUri,  // MongoDB connection URI
   }),
   cookie: {
-    maxAge: 1000 * 60 * 60 * 24,  // 1 day session expiration
+    maxAge: 1000 * 60 * 60 * 24 * 30,  // 30 days, refreshed on activity
     secure: process.env.NODE_ENV === 'production',  
     httpOnly: true,  
     sameSite: 'None',  

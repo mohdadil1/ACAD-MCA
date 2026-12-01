@@ -19,16 +19,19 @@ const NavBar = ({ name, setName, setToken,setIsAuthenticated }) => {
   const handleLogout = async () => {
     try {
       await axios.post(`${apiUrl}/logout`, {}, { withCredentials: true });
-    sessionStorage.clear();
-    setIsAuthenticated(false);
-    googleLogout(); 
-    navigate('/signin');
-    setName('');
-    setToken('');
-    }
-    catch (error) {
+    } catch (error) {
       console.error('Logout failed:', error.response ? error.response.data : error.message);
     }
+    // Always sign out locally, even if the server call failed -- the saved
+    // token is what keeps a student logged in across browser restarts.
+    localStorage.removeItem('Token');
+    localStorage.removeItem('Name');
+    sessionStorage.clear();
+    googleLogout();
+    setName('');
+    setToken('');
+    setIsAuthenticated(false);
+    navigate('/signin');
   };
 
   const getLinkClass = (path) => {
