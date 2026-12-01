@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import axios from 'axios';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 
 const apiUrl = import.meta.env.VITE_API_URL;
@@ -13,6 +13,9 @@ function TeacherSignin({ setTeacherName, setIsTeacherAuthenticated }) {
   const [message, setMessage] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+  // Captured once: an already signed-in teacher (e.g. arriving here with the
+  // Back button) goes straight to the dashboard instead of seeing this form.
+  const [alreadySignedIn] = useState(() => !!localStorage.getItem('TeacherToken'));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -27,7 +30,9 @@ function TeacherSignin({ setTeacherName, setIsTeacherAuthenticated }) {
       setIsTeacherAuthenticated(true);
       setMessage('Signin success.');
       setIsSuccess(true);
-      setTimeout(() => navigate('/teacher/dashboard'), 400);
+      // replace: keep the sign-in page out of history, so Back from the
+      // dashboard doesn't land here.
+      setTimeout(() => navigate('/teacher/dashboard', { replace: true }), 400);
     } catch (err) {
       setMessage(err.response?.data?.message || 'Signin failed.');
       setIsSuccess(false);
@@ -35,6 +40,10 @@ function TeacherSignin({ setTeacherName, setIsTeacherAuthenticated }) {
       setLoading(false);
     }
   };
+
+  if (alreadySignedIn) {
+    return <Navigate to="/teacher/dashboard" replace />;
+  }
 
   return (
     <div className="flex items-center justify-center min-h-screen bg-brand-dark">

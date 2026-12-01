@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ORDINAL_YEAR } from '../Classroom/ordinalYear';
 
 const apiUrl = import.meta.env.VITE_API_URL;
@@ -24,8 +24,6 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
   const [courseForm, setCourseForm] = useState(emptyCourseForm);
   const [courseError, setCourseError] = useState('');
 
-  const [selectedCourse, setSelectedCourse] = useState(null);
-  const [selectedSemester, setSelectedSemester] = useState(1);
 
   const [editingCourseId, setEditingCourseId] = useState(null);
   const [editingCourseForm, setEditingCourseForm] = useState(emptyCourseForm);
@@ -38,7 +36,6 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
   const [editingSubjectId, setEditingSubjectId] = useState(null);
   const [editingSubjectForm, setEditingSubjectForm] = useState({ ...emptySubjectForm, semester: 1 });
 
-  const [selectedSubject, setSelectedSubject] = useState(null);
   const [slides, setSlides] = useState([]);
   const [slidesLoading, setSlidesLoading] = useState(false);
   const [slideForm, setSlideForm] = useState(emptySlideForm);
@@ -54,12 +51,42 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
   const [expandedCodeId, setExpandedCodeId] = useState(null);
   const [codeFileInputKey, setCodeFileInputKey] = useState(0);
 
+  // Which course / semester / subject is open lives in the URL
+  // (?course=bca&sem=1&subject=<id>), so each step is a browser history
+  // entry: Back goes up one level instead of leaving the dashboard for the
+  // sign-in page, and a refresh keeps the teacher where they were.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const courseKey = searchParams.get('course');
+  const selectedSemester = Math.max(1, Number(searchParams.get('sem')) || 1);
+  const selectedSubjectId = searchParams.get('subject');
+  const selectedCourse = useMemo(
+    () => courses.find((c) => c.key === courseKey) || null,
+    [courses, courseKey]
+  );
+  const selectedSubject = useMemo(
+    () => (selectedCourse ? subjects.find((s) => s._id === selectedSubjectId) || null : null),
+    [selectedCourse, subjects, selectedSubjectId]
+  );
+
+  const openView = ({ course, sem, subject } = {}, { replace = false } = {}) => {
+    const params = {};
+    if (course) params.course = course;
+    if (course && sem) params.sem = String(sem);
+    if (course && subject) params.subject = subject;
+    setSearchParams(params, { replace });
+  };
+
   const loadCourses = async () => {
     setCoursesLoading(true);
     try {
       const res = await axios.get(`${apiUrl}/courses`, authHeaders());
       setCourses(res.data);
     } catch (err) {
+      if (err.response?.status === 401 || err.response?.status === 403) {
+        // Teacher session expired -- send them to sign in again.
+        handleLogout();
+        return;
+      }
       setCourseError('Failed to load courses.');
     } finally {
       setCoursesLoading(false);
@@ -126,14 +153,14 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
       setExpandedCodeId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSubject]);
+  }, [selectedSubject?._id]);
 
   const handleLogout = () => {
     localStorage.removeItem('TeacherToken');
     localStorage.removeItem('TeacherName');
     setTeacherName('');
     setIsTeacherAuthenticated(false);
-    navigate('/teacher/signin');
+    navigate('/teacher/signin', { replace: true });
   };
 
   // --- Course CRUD ---
@@ -159,8 +186,7 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
     try {
       await axios.delete(`${apiUrl}/courses/${course._id}`, authHeaders());
       if (selectedCourse?._id === course._id) {
-        setSelectedCourse(null);
-        setSelectedSubject(null);
+        openView({}, { replace: true });
       }
       loadCourses();
     } catch (err) {
@@ -232,7 +258,9 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
     setSubjectError('');
     try {
       await axios.delete(`${apiUrl}/subjects/${subject._id}`, authHeaders());
-      if (selectedSubject?._id === subject._id) setSelectedSubject(null);
+      if (selectedSubject?._id === subject._id) {
+        openView({ course: courseKey, sem: selectedSemester }, { replace: true });
+      }
       loadSubjects(selectedCourse, selectedSemester);
     } catch (err) {
       setSubjectError(err.response?.data?.message || 'Failed to delete subject.');
@@ -473,7 +501,7 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
         <div className="flex flex-wrap items-center gap-2 text-sm mb-6 text-gray-500">
           <button
             className="hover:text-brand-600 font-semibold"
-            onClick={() => { setSelectedCourse(null); setSelectedSubject(null); setSubjectError(''); setSlideError(''); setEditingCourseId(null); setEditingSubjectId(null); }}
+            onClick={() => { openView(); setSubjectError(''); setSlideError(''); setEditingCourseId(null); setEditingSubjectId(null); }}
           >
             Courses
           </button>
@@ -482,7 +510,7 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
               <span>/</span>
               <button
                 className="hover:text-brand-600 font-semibold"
-                onClick={() => { setSelectedSubject(null); setSlideError(''); setEditingSubjectId(null); }}
+                onClick={() => { openView({ course: courseKey, sem: selectedSemester }); setSlideError(''); setEditingSubjectId(null); }}
               >
                 {selectedCourse.name}
               </button>
@@ -608,7 +636,7 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
                       <p className="text-sm text-gray-500 mb-3">{course.years} year(s)</p>
                       <div className="flex gap-2 flex-wrap">
                         <button
-                          onClick={() => { setSelectedCourse(course); setSelectedSemester(1); setSubjectError(''); setEditingSubjectId(null); }}
+                          onClick={() => { openView({ course: course.key, sem: 1 }); setSubjectError(''); setEditingSubjectId(null); }}
                           className="bg-brand-50 text-brand-600 hover:bg-brand-500 hover:text-white transition-colors duration-200 font-semibold py-1.5 px-3 rounded-full text-sm"
                         >
                           Manage
@@ -645,7 +673,7 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
               <label className="block text-sm font-semibold text-gray-600 mb-1">Semester</label>
               <select
                 value={selectedSemester}
-                onChange={(e) => setSelectedSemester(Number(e.target.value))}
+                onChange={(e) => openView({ course: courseKey, sem: Number(e.target.value) }, { replace: true })}
                 className="border border-gray-300 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
               >
                 {semesterOptions.map((sem) => (
@@ -755,7 +783,7 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
                       <p className="text-sm text-gray-500 mb-3">Credits: {subject.credits}</p>
                       <div className="flex gap-2 flex-wrap">
                         <button
-                          onClick={() => { setSelectedSubject(subject); setSlideError(''); }}
+                          onClick={() => { openView({ course: courseKey, sem: selectedSemester, subject: subject._id }); setSlideError(''); }}
                           className="bg-brand-50 text-brand-600 hover:bg-brand-500 hover:text-white transition-colors duration-200 font-semibold py-1.5 px-3 rounded-full text-sm"
                         >
                           Slides &amp; Code

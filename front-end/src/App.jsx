@@ -72,7 +72,7 @@ const ProtectedRoute = ({ isAuthenticated, children, ...rest }) => {
 
 const TeacherProtectedRoute = ({ isTeacherAuthenticated, children }) => {
   if (!isTeacherAuthenticated) {
-    return <Navigate to="/teacher/signin" />;
+    return <Navigate to="/teacher/signin" replace />;
   }
   return children;
 };
