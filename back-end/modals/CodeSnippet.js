@@ -23,6 +23,13 @@ const codeSnippetSchema = new mongoose.Schema({
     default: '',
     trim: true,
   },
+  // Groups programs on the student page (e.g. "Loops", "Pointers").
+  // Optional -- programs without one are listed under "Other Programs".
+  topic: {
+    type: String,
+    default: '',
+    trim: true,
+  },
   language: {
     type: String,
     enum: ['c'],

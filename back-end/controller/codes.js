@@ -20,7 +20,7 @@ const validate = ({ title, code }) => {
 
 const create = async (req, res) => {
   try {
-    const { subject, title, description, filename, code } = req.body;
+    const { subject, title, description, topic, filename, code } = req.body;
     if (!subject) {
       return res.status(400).json({ message: 'subject is required' });
     }
@@ -38,6 +38,7 @@ const create = async (req, res) => {
       subject,
       title,
       description: description || '',
+      topic: topic || '',
       filename: filename || '',
       language: 'c',
       code,
@@ -52,14 +53,14 @@ const create = async (req, res) => {
 
 const update = async (req, res) => {
   try {
-    const { title, description, filename, code } = req.body;
+    const { title, description, topic, filename, code } = req.body;
     const error = validate({ title, code });
     if (error) {
       return res.status(400).json({ message: error });
     }
     const snippet = await CodeSnippet.findByIdAndUpdate(
       req.params.id,
-      { title, description: description || '', filename: filename || '', code },
+      { title, description: description || '', topic: topic || '', filename: filename || '', code },
       { new: true, runValidators: true }
     );
     if (!snippet) {

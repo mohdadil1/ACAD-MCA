@@ -13,7 +13,7 @@ const authHeaders = () => ({
 const emptyCourseForm = { key: '', name: '', description: '', years: 2 };
 const emptySubjectForm = { subjectName: '', subjectCode: '', credits: '' };
 const emptySlideForm = { heading: '', title: '', file: null };
-const emptyCodeForm = { title: '', description: '', filename: '', code: '' };
+const emptyCodeForm = { title: '', description: '', topic: '', filename: '', code: '' };
 const MAX_CODE_BYTES = 64 * 1024; // keep in sync with back-end/modals/CodeSnippet.js
 
 const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticated }) => {
@@ -406,6 +406,7 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
       const payload = {
         title: codeForm.title,
         description: codeForm.description,
+        topic: codeForm.topic,
         filename: codeForm.filename,
         code: codeForm.code,
       };
@@ -429,6 +430,7 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
     setCodeForm({
       title: snippet.title,
       description: snippet.description || '',
+      topic: snippet.topic || '',
       filename: snippet.filename || '',
       code: snippet.code,
     });
@@ -860,7 +862,7 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
               {editingCodeId && (
                 <p className="text-sm font-semibold text-brand-600 mb-3">Editing “{codeForm.title}”</p>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
                 <div>
                   <label className="block text-sm font-semibold text-gray-600 mb-1">Title</label>
                   <input
@@ -870,6 +872,21 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
                     className="w-full border border-gray-300 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
                     required
                   />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-gray-600 mb-1">Topic</label>
+                  <input
+                    value={codeForm.topic}
+                    onChange={(e) => setCodeForm({ ...codeForm, topic: e.target.value })}
+                    placeholder="e.g. Loops"
+                    list="code-topic-options"
+                    className="w-full border border-gray-300 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                  <datalist id="code-topic-options">
+                    {[...new Set(codes.map((c) => c.topic).filter(Boolean))].map((t) => (
+                      <option key={t} value={t} />
+                    ))}
+                  </datalist>
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-gray-600 mb-1">Description</label>
@@ -930,7 +947,10 @@ const TeacherDashboard = ({ teacherName, setTeacherName, setIsTeacherAuthenticat
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <h3 className="text-lg font-bold text-gray-800">{snippet.title}</h3>
-                        {snippet.description && <p className="text-sm text-gray-500">{snippet.description}</p>}
+                        {snippet.topic && (
+                          <span className="inline-block text-xs font-semibold bg-brand-50 text-brand-600 rounded-full px-2 py-0.5 mt-1">{snippet.topic}</span>
+                        )}
+                        {snippet.description && snippet.description !== snippet.topic && <p className="text-sm text-gray-500">{snippet.description}</p>}
                         {snippet.filename && <p className="text-xs text-gray-400 mt-1">{snippet.filename}</p>}
                       </div>
                       <div className="flex gap-2 flex-wrap">
