@@ -85,25 +85,30 @@ const Playground = () => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
-      if (data === CTRL_C) {
-        ws.send(JSON.stringify({ type: 'kill' }));
-        return;
-      }
-      if (data === ENTER) {
-        term.write('\r\n');
-        ws.send(JSON.stringify({ type: 'stdin', data: lineBufferRef.current }));
-        lineBufferRef.current = '';
-        return;
-      }
-      if (data === BACKSPACE) {
-        if (lineBufferRef.current.length > 0) {
-          lineBufferRef.current = lineBufferRef.current.slice(0, -1);
-          term.write('\b \b');
+      // `data` is one keystroke when typing, but a whole block when the
+      // student pastes several lines of input -- handle it char by char so
+      // every embedded newline submits a line.
+      const normalized = data.replace(/\r\n|\n/g, ENTER);
+      for (const ch of normalized) {
+        if (ch === CTRL_C) {
+          ws.send(JSON.stringify({ type: 'kill' }));
+          return;
         }
-        return;
+        if (ch === ENTER) {
+          term.write('\r\n');
+          ws.send(JSON.stringify({ type: 'stdin', data: lineBufferRef.current }));
+          lineBufferRef.current = '';
+        } else if (ch === BACKSPACE || ch === '\b') {
+          if (lineBufferRef.current.length > 0) {
+            lineBufferRef.current = Array.from(lineBufferRef.current).slice(0, -1).join('');
+            term.write('\b \b');
+          }
+        } else if (ch >= ' ' || ch === '\t') {
+          lineBufferRef.current += ch;
+          term.write(ch);
+        }
+        // Other control/escape sequences (arrow keys etc.) are ignored.
       }
-      lineBufferRef.current += data;
-      term.write(data);
     });
 
     const handleResize = () => fitAddon.fit();
@@ -151,10 +156,13 @@ const Playground = () => {
     setStatus('Connecting…');
 
     const token = localStorage.getItem('Token') || '';
-    const ws = new WebSocket(`${execUrl}/ws?token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(`${execUrl.replace(/\/+$/, '')}/ws?token=${encodeURIComponent(token)}`);
     wsRef.current = ws;
+    let opened = false;
+    let ended = false;
 
     ws.onopen = () => {
+      opened = true;
       setStatus('Running…');
       setRunning(true);
       runningRef.current = true;
@@ -162,15 +170,22 @@ const Playground = () => {
     };
 
     ws.onmessage = (event) => {
-      const msg = JSON.parse(event.data);
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
       if (msg.type === 'stdout' || msg.type === 'stderr') {
         term.write(msg.data);
       } else if (msg.type === 'exit') {
+        ended = true;
         term.writeln(`\r\n[process exited${msg.code !== null ? ` with code ${msg.code}` : ''}]`);
         setStatus('Finished');
         runningRef.current = false;
         setRunning(false);
       } else if (msg.type === 'error') {
+        ended = true;
         term.writeln(`\r\n[error] ${msg.message}`);
         setStatus('Error');
         runningRef.current = false;
@@ -183,6 +198,17 @@ const Playground = () => {
     };
 
     ws.onclose = () => {
+      // Ignore sockets we closed ourselves (new run / language change).
+      if (wsRef.current === ws) {
+        if (!opened) {
+          term.writeln('[error] Could not connect to the code runner. Please try again in a moment; if it keeps failing, sign out and sign in again.');
+          setStatus('Failed to reach the execution service.');
+        } else if (!ended) {
+          term.writeln('\r\n[error] Connection to the code runner was lost. Please run again.');
+          setStatus('Disconnected');
+        }
+        wsRef.current = null;
+      }
       runningRef.current = false;
       setRunning(false);
     };
