@@ -100,9 +100,18 @@ const sendEmail = async (to, name) => {
 const sendQuietly = (fn, ...args) =>
     fn(...args).catch(err => console.error(`${fn.name} failed:`, err.message));
 
+const normalizeEmail = (email) => (typeof email === 'string' ? email.trim().toLowerCase() : '');
+// Case-insensitive exact match so accounts created before emails were
+// lowercased (e.g. "Foo@x.com") are still found.
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const emailQuery = (email) => ({ email: new RegExp(`^${escapeRegex(normalizeEmail(email))}$`, 'i') });
+
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
 const signup = async (req, res) => {
     const name = (req.body.name || '').trim();
-    const email = (req.body.email || '').trim();
+    const email = normalizeEmail(req.body.email);
     const password = req.body.password || '';
 
     if (!name || !email || !password) {
@@ -113,12 +122,13 @@ const signup = async (req, res) => {
     }
 
     try {
-        const existingUser = await UserModel.findOne({ email });
+        const existingUser = await UserModel.findOne(emailQuery(email));
         if (existingUser) {
             return res.status(409).send({ code: 409, message: "Email already exists" });
         }
 
-        await new UserModel({ name, email, password }).save();
+        const hashedPassword = await bcrypt.hash(password, 10);
+        await new UserModel({ name, email, password: hashedPassword }).save();
     } catch (err) {
         console.error('Signup error:', err);
         if (err.code === 11000) {
@@ -262,7 +272,7 @@ const gsignup = async (req, res) => {
     try {
         const { name, email, sub: googleId } = payload;
 
-        let user = await UserModel.findOne({ email });
+        let user = await UserModel.findOne(emailQuery(email));
 
         if (!user) {
             user = new UserModel({ googleId, name: name || email, email, isGoogleUser: true });
@@ -379,6 +389,9 @@ const sendSigninEmail = async (to, name) => {
 // future re-saves) store a bcrypt hash. Detect which by the bcrypt prefix
 // so both keep working without a one-time migration.
 const passwordMatches = (storedPassword, suppliedPassword) => {
+    if (typeof storedPassword !== 'string' || typeof suppliedPassword !== 'string') {
+        return Promise.resolve(false);
+    }
     if (storedPassword.startsWith('$2')) {
         return bcrypt.compare(suppliedPassword, storedPassword);
     }
@@ -386,15 +399,23 @@ const passwordMatches = (storedPassword, suppliedPassword) => {
 };
 
 const signin = (req, res) => {
-    const { email, phone, password } = req.body;
+    const { password } = req.body;
+    const email = normalizeEmail(req.body.email);
+    const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
     if (!email && !phone) {
         return res.status(400).send({ code: 400, message: "Email or phone number is required" });
     }
+    if (!password) {
+        return res.status(400).send({ code: 400, message: "Password is required" });
+    }
 
-    UserModel.findOne(email ? { email } : { phone })
+    UserModel.findOne(email ? emailQuery(email) : { phone })
         .then(async (user) => {
             if (!user) {
                 return res.status(404).send({ code: 404, message: "User not found" });
+            }
+            if (!user.password) {
+                return res.status(400).send({ code: 400, message: "This account uses Google sign-in. Please use 'Sign in with Google' or reset your password." });
             }
 
             const matches = await passwordMatches(user.password, password);
@@ -541,7 +562,7 @@ const gsignin = async (req, res) => {
     
         const payload = ticket.getPayload();
         const { email, sub: googleId } = payload;    
-        let user = await UserModel.findOne({ email });
+        let user = await UserModel.findOne(emailQuery(email));
     
         if (!user) {
             return res.status(404).json({ message: 'User not found. Please sign up first.' });
@@ -576,15 +597,15 @@ const gsignin = async (req, res) => {
     }
 };
 const sendotp = async (req, res) => {
-    const { email } = req.body;
+    const email = normalizeEmail(req.body.email);
+    if (!email) {
+        return res.status(400).send({ code: 400, message: 'Email is required' });
+    }
 
-    
-    const otp = String(Math.floor(1000 + Math.random() * 9000));
-    
+    const otp = String(require('crypto').randomInt(1000, 10000));
 
     try {
-        
-        const user = await UserModel.findOne({ email });
+        const user = await UserModel.findOne(emailQuery(email));
         if (!user) {
             
             return res.status(404).send({ code: 404, message: 'User not found' });
@@ -669,7 +690,10 @@ const sendotp = async (req, res) => {
         
         const info = await transporter.sendMail(mailOptions);
         if (info.messageId) {
-            await UserModel.updateOne({ email }, { otp });
+            await UserModel.updateOne(
+                { _id: user._id },
+                { otp, otpExpires: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0 }
+            );
             return res.status(200).send({ code: 200, message: 'OTP sent successfully' });
         } else {
             return res.status(500).send({ code: 500, message: 'Failed to send OTP' });
@@ -773,21 +797,39 @@ const sendPasswordUpdatedEmail = async (email) => {
 };
 
 const submitotp = async (req, res) => {
-    console.log(req.body);
+    const email = normalizeEmail(req.body.email);
+    const otp = String(req.body.otp || '').trim();
+    const password = req.body.password || '';
+
+    if (!email || !otp || !password) {
+        return res.status(400).send({ code: 400, message: 'Email, OTP and new password are required' });
+    }
+    if (password.length < 6) {
+        return res.status(400).send({ code: 400, message: 'Password must be at least 6 characters long' });
+    }
 
     try {
-       
-        const user = await UserModel.findOne({ otp: req.body.otp });
+        const user = await UserModel.findOne(emailQuery(email));
+        const invalid = () => res.status(400).send({ code: 400, message: 'OTP is incorrect or expired' });
 
-        if (!user) {
-            return res.status(400).send({ code: 400, message: 'OTP is incorrect or expired' });
+        if (!user || user.otp == null || !user.otpExpires || user.otpExpires < new Date()) {
+            return invalid();
+        }
+        if ((user.otpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
+            return res.status(429).send({ code: 429, message: 'Too many wrong attempts. Please request a new OTP.' });
+        }
+        if (String(user.otp) !== otp) {
+            await UserModel.updateOne({ _id: user._id }, { $inc: { otpAttempts: 1 } });
+            return invalid();
         }
 
-        
-        await UserModel.updateOne({ email: user.email }, { password: req.body.password });
+        const hashedPassword = await bcrypt.hash(password, 10);
+        await UserModel.updateOne(
+            { _id: user._id },
+            { password: hashedPassword, $unset: { otp: 1, otpExpires: 1, otpAttempts: 1 } }
+        );
 
-        
-        await sendPasswordUpdatedEmail(user.email);
+        await sendQuietly(sendPasswordUpdatedEmail, user.email);
 
         return res.status(200).send({ code: 200, message: 'Password updated successfully' });
     } catch (error) {

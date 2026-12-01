@@ -18,30 +18,6 @@ function Signin({ setName, setToken, setIsAuthenticated }) {
   const [isSuccess, setIsSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  axios.interceptors.request.use(
-    (config) => {
-      const token = localStorage.getItem('Token');
-
-      if (token) {
-        config.headers['Authorization'] = `Bearer ${token}`;
-      }
-      return config;
-    },
-    (error) => Promise.reject(error)
-  );
-
-  axios.interceptors.response.use(
-    (response) => response,
-    (error) => {
-      if (error.response && error.response.status === 401) {
-        localStorage.removeItem('Token');
-        localStorage.removeItem('Name');
-        window.location.href = '/signin';
-      }
-      return Promise.reject(error);
-    }
-  );
-
   const apiUrl = import.meta.env.VITE_API_URL;
 
   const switchMode = (nextMode) => {
@@ -72,7 +48,7 @@ function Signin({ setName, setToken, setIsAuthenticated }) {
     try {
       const res = await axios.post(
         `${apiUrl}/signin`,
-        mode === 'email' ? { email: emailInput, password } : { phone: phoneInput, password },
+        mode === 'email' ? { email: emailInput.trim(), password } : { phone: phoneInput.trim(), password },
         { withCredentials: true }
       );
 

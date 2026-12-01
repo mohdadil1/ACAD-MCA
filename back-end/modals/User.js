@@ -48,6 +48,13 @@ const userSchema = new mongoose.Schema({
   otp: {
     type: Number
   },
+  otpExpires: {
+    type: Date
+  },
+  otpAttempts: {
+    type: Number,
+    default: 0
+  },
   isGoogleUser: {
     type: Boolean,
     default: false

@@ -1,10 +1,14 @@
 import { useState } from "react";
 import axios from 'axios';
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 function ChangePassword() {
 
     const navigate = useNavigate();
+    const location = useLocation();
+    // The account the OTP was sent to (set by the Forgot Password page).
+    const [email, setEmail] = useState(location.state?.email || sessionStorage.getItem('ResetEmail') || '');
+    const [loading, setLoading] = useState(false);
     const [otp, setOtp] = useState('');
     const [password, setPassword] = useState('');
     const [message, setMessage] = useState('');
@@ -13,9 +17,12 @@ function ChangePassword() {
     const apiUrl =  import.meta.env.VITE_API_URL;
     const validate = () => {
         const errors = {};
-        if (!otp) {
+        if (!email.trim()) {
+            errors.email = "Email is required";
+        }
+        if (!otp.trim()) {
             errors.otp = "OTP is required";
-        } else if (otp.length !== 4) {  // Change to 4 or 6 based on actual OTP length
+        } else if (otp.trim().length !== 4) {  // Change to 4 or 6 based on actual OTP length
             errors.otp = "OTP must be 4 digits";  // Adjust message as per actual OTP length
         }
         if (!password) {
@@ -34,9 +41,12 @@ function ChangePassword() {
             return;
         }
         setErrors({});
+        if (loading) return;
+        setLoading(true);
         try {
             const res = await axios.post(`${apiUrl}/submitotp`, {
-                otp: otp,
+                email: email.trim(),
+                otp: otp.trim(),
                 password: password,
             }, {
                 withCredentials: true,  // Ensure credentials (cookies) are sent
@@ -45,6 +55,7 @@ function ChangePassword() {
             if (res.data.code === 200) {
                 setMessage('Password updated successfully.');
                 setIsSuccess(true);
+                sessionStorage.removeItem('ResetEmail');
                 setTimeout(() => {
                     navigate('/signin');
                 }, 1000);
@@ -53,8 +64,10 @@ function ChangePassword() {
                 setIsSuccess(false);
             }
         } catch (err) {
-            setMessage('An error occurred.');
+            setMessage(err.response?.data?.message || 'An error occurred.');
             setIsSuccess(false);
+        } finally {
+            setLoading(false);
         }
     };
 
@@ -70,6 +83,18 @@ function ChangePassword() {
                 <h1 className="text-center text-3xl font-extrabold text-gray-800 mb-8">Change Password</h1>
                 
                 <form onSubmit={handleSubmit}>
+                    <div className="mb-6">
+                        <label className="block mb-2 text-gray-700 font-semibold">Email</label>
+                        <input
+                            onChange={(e) => setEmail(e.target.value)}
+                            value={email}
+                            className="w-full text-gray-700 border border-gray-300 rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                            type="email"
+                            placeholder="Email the OTP was sent to"
+                        />
+                        {errors.email && <p className="text-red-500 text-sm mt-1">{errors.email}</p>}
+                    </div>
+
                     <div className="mb-6">
                         <label className="block mb-2 text-gray-700 font-semibold">OTP</label>
                         <input
@@ -96,9 +121,10 @@ function ChangePassword() {
 
                     <button
                         type="submit"
-                        className="bg-gradient-to-r from-brand-600 to-brand-500 text-white w-full p-3 rounded-lg font-semibold shadow-md hover:from-brand-700 hover:to-brand-600 hover:shadow-lg hover:shadow-brand-500/30 transition-all"
+                        disabled={loading}
+                        className={`bg-gradient-to-r from-brand-600 to-brand-500 text-white w-full p-3 rounded-lg font-semibold shadow-md hover:from-brand-700 hover:to-brand-600 hover:shadow-lg hover:shadow-brand-500/30 transition-all ${loading ? 'opacity-50 cursor-not-allowed' : ''}`}
                     >
-                        CHANGE PASSWORD
+                        {loading ? 'UPDATING...' : 'CHANGE PASSWORD'}
                     </button>
                 </form>
 

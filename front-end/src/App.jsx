@@ -24,7 +24,34 @@ import TeacherSignup from './Components/Teacher/TeacherSignup';
 import TeacherDashboard from './Components/Teacher/TeacherDashboard';
 
 axios.defaults.baseURL = import.meta.env.VITE_API_URL;
-axios.defaults.withCredentials = true;  
+axios.defaults.withCredentials = true;
+
+// Registered once, at module load. When a protected request made with the
+// student's token comes back 401, the token has expired: clear it and send
+// the student to sign in. Auth endpoints (wrong password, bad OTP...) and
+// teacher requests also return 401 and must NOT trigger this, otherwise the
+// page reloads and the error message is never shown.
+const AUTH_ENDPOINTS = /\/(signin|signup|gsignin|gsignup|sendotp|submitotp|check-auth|check-session|teacher\/|phone\/)/;
+axios.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const config = error.config || {};
+    const studentToken = localStorage.getItem('Token');
+    const sentAuth = config.headers?.Authorization || config.headers?.authorization;
+    if (
+      error.response?.status === 401 &&
+      studentToken &&
+      sentAuth === `Bearer ${studentToken}` &&
+      !AUTH_ENDPOINTS.test(config.url || '') &&
+      window.location.pathname !== '/signin'
+    ) {
+      localStorage.removeItem('Token');
+      localStorage.removeItem('Name');
+      window.location.href = '/signin';
+    }
+    return Promise.reject(error);
+  }
+);  
 
 const ProtectedRoute = ({ isAuthenticated, children, ...rest }) => {
   if (!isAuthenticated) {
